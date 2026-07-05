@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { logger } from "../logger.js";
 
 export class HttpError extends Error {
   constructor(
@@ -15,14 +16,33 @@ export function notFoundHandler(req: Request, res: Response) {
 
 export function errorHandler(
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ) {
   if (err instanceof HttpError) {
+    logger.warn(
+      {
+        requestId: req.requestId,
+        method: req.method,
+        path: req.originalUrl,
+        status: err.status,
+        error: err.message,
+      },
+      "request failed",
+    );
     res.status(err.status).json({ error: err.message });
     return;
   }
-  console.error(err);
+
+  logger.error(
+    {
+      requestId: req.requestId,
+      method: req.method,
+      path: req.originalUrl,
+      err: err instanceof Error ? err : new Error(String(err)),
+    },
+    "unhandled error",
+  );
   res.status(500).json({ error: "Internal Server Error" });
 }
