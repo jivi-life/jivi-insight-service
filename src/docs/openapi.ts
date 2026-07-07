@@ -30,12 +30,12 @@ export const openApiDocument: OpenAPIV3.Document = {
         },
       },
     },
-    "/translate/expose-labels": {
+    "/translate": {
       post: {
         tags: ["Translate"],
-        summary: "expose label 번역",
+        summary: "값 번역",
         description:
-          "기기 JSON(exposes 포함)을 받아 expose label을 번역한 배열을 반환한다. 입력 exposes와 같은 순서/길이로 반환된다.",
+          "객체 배열을 받아 각 객체의 string value만 대상 언어로 번역해 반환한다. 각 객체의 key와 배열 순서·개수는 그대로 보존되며, string이 아닌 값은 변경하지 않는다.",
         parameters: [
           {
             name: "lang",
@@ -50,36 +50,34 @@ export const openApiDocument: OpenAPIV3.Document = {
           content: {
             "application/json": {
               schema: {
-                type: "object",
-                required: ["exposes"],
-                properties: {
-                  exposes: {
-                    type: "array",
-                    items: { $ref: "#/components/schemas/Expose" },
-                  },
-                },
+                type: "array",
+                items: { type: "object", additionalProperties: true },
               },
-              example: {
-                exposes: [
-                  { label: "State", description: "On/off state of this light" },
-                  { label: "Brightness", description: "Brightness of this light" },
-                ],
-              },
+              example: [
+                { label: "Brightness", description: "Brightness of this light" },
+                { description: "Coolest temperature supported" },
+              ],
             },
           },
         },
         responses: {
           "200": {
-            description: "번역된 label 배열",
+            description: "입력과 동일한 순서·개수·key의 객체 배열 (string value만 번역됨)",
             content: {
               "application/json": {
-                schema: { type: "array", items: { type: "string" } },
-                example: ["상태", "밝기"],
+                schema: {
+                  type: "array",
+                  items: { type: "object", additionalProperties: true },
+                },
+                example: [
+                  { label: "밝기", description: "이 조명의 밝기" },
+                  { description: "지원되는 가장 차가운 색온도" },
+                ],
               },
             },
           },
           "400": {
-            description: "요청 본문에 exposes 배열이 없음",
+            description: "요청 본문이 객체 배열이 아님",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/Error" },
@@ -128,7 +126,10 @@ export const openApiDocument: OpenAPIV3.Document = {
                     type: "array",
                     items: {
                       type: "object",
-                      properties: { name: { type: "string" } },
+                      properties: {
+                        endpointId: { type: "string" },
+                        name: { type: "string" },
+                      },
                     },
                   },
                   exposes: {
@@ -141,7 +142,10 @@ export const openApiDocument: OpenAPIV3.Document = {
                 vendor: "Aqara",
                 model: "QBKG39LM",
                 description: "Smart wall switch E1 (no neutral, double rocker)",
-                endpoints: [{ name: "left" }, { name: "right" }],
+                endpoints: [
+                  { endpointId: "left", name: "left" },
+                  { endpointId: "right", name: "right" },
+                ],
                 exposes: [
                   { label: "State", role: "primary", endpoint: "left" },
                   { label: "State", role: "primary", endpoint: "right" },
@@ -157,9 +161,29 @@ export const openApiDocument: OpenAPIV3.Document = {
               "application/json": {
                 schema: {
                   type: "object",
-                  properties: { name: { type: "string" } },
+                  properties: {
+                    name: { type: "string" },
+                    endpoints: {
+                      type: "array",
+                      description:
+                        "요청에 endpoints가 있을 때만 포함. 입력 endpoint 순서대로 endpointId를 붙여 반환한다.",
+                      items: {
+                        type: "object",
+                        properties: {
+                          endpointId: { type: "string" },
+                          name: { type: "string" },
+                        },
+                      },
+                    },
+                  },
                 },
-                example: { name: "아카라 스마트 벽 스위치 (2구)" },
+                example: {
+                  name: "아카라 스마트 벽 스위치 (2구)",
+                  endpoints: [
+                    { endpointId: "left", name: "왼쪽 스위치" },
+                    { endpointId: "right", name: "오른쪽 스위치" },
+                  ],
+                },
               },
             },
           },

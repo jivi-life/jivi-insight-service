@@ -24,6 +24,7 @@ generateRouter.post("/device-name", async (req, res) => {
   }
 
   const lang = typeof req.query.lang === "string" ? req.query.lang : "ko";
-  const name = await generateDeviceName(device, lang);
-  res.json({ name });
+  // { name } 또는 endpoints가 있으면 { name, endpoints: [{endpointId, name}, ...] }
+  const result = await generateDeviceName(device, lang);
+  res.json(result);
 });
