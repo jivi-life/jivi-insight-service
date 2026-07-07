@@ -1,3 +1,4 @@
+import { logger } from "../logger.js";
 import { HttpError } from "../middlewares/error.js";
 import {
   buildDeviceNameGenerationPrompt,
@@ -16,14 +17,20 @@ export interface Device {
   vendor?: string;
   model?: string;
   description?: string;
-  endpoints?: { name?: string }[];
+  endpoints?: { endpointId?: string; name?: string }[];
   exposes?: DeviceExpose[];
+}
+
+// 대표 기기 이름과 (endpoint가 있으면) endpoint별 추천 이름.
+export interface GeneratedName {
+  name: string;
+  endpoints?: { endpointId: string; name: string }[];
 }
 
 export async function generateDeviceName(
   device: Device,
   targetLanguage: string,
-): Promise<string> {
+): Promise<GeneratedName> {
   const summary = summarizeDevice(device);
   // maxTokens를 낮게 잡으면 안 된다: SLM이 reasoning 모델이라 사고 과정
   // (reasoning_content)이 토큰을 먼저 소비하고, 그 뒤에야 최종 content가 나온다.
@@ -31,7 +38,7 @@ export async function generateDeviceName(
     buildDeviceNameGenerationPrompt(summary, targetLanguage),
     { temperature: 0 },
   );
-  return parseName(content);
+  return parseResult(content, device.endpoints ?? []);
 }
 
 // 기기 JSON에서 이름 생성에 유용한 신호만 추린다.
@@ -64,7 +71,12 @@ function summarizeDevice(device: Device): DeviceSummary {
   return summary;
 }
 
-function parseName(content: string): string {
+// SLM 응답에서 대표 이름과 (있으면) endpoint 이름 배열을 뽑아,
+// 입력 endpoint(endpointId 보유)와 순서대로 매핑해 반환한다.
+function parseResult(
+  content: string,
+  inputEndpoints: { endpointId?: string; name?: string }[],
+): GeneratedName {
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");
   if (start === -1 || end <= start) {
@@ -78,12 +90,50 @@ function parseName(content: string): string {
     throw new HttpError(502, `Failed to parse SLM response: ${content.slice(0, 200)}`);
   }
 
-  const name =
-    typeof parsed === "object" && parsed !== null && "name" in parsed
-      ? (parsed as { name: unknown }).name
-      : undefined;
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new HttpError(502, "SLM response does not contain a device name");
+  }
+  const obj = parsed as { name?: unknown; endpoints?: unknown };
+
+  const name = obj.name;
   if (typeof name !== "string" || name.trim() === "") {
     throw new HttpError(502, "SLM response does not contain a device name");
   }
-  return name.trim();
+
+  const result: GeneratedName = { name: name.trim() };
+
+  // endpointId가 있는 입력 endpoint만 매핑 대상으로 삼는다(응답에서 endpointId를 되돌려줘야 하므로).
+  const targets = inputEndpoints.filter(
+    (e): e is { endpointId: string; name?: string } => typeof e.endpointId === "string",
+  );
+  if (targets.length === 0) {
+    return result;
+  }
+
+  const names = Array.isArray(obj.endpoints)
+    ? obj.endpoints.filter((n): n is string => typeof n === "string" && n.trim() !== "")
+    : [];
+  if (names.length === 0) {
+    // 입력엔 endpoint가 있는데 SLM이 이름을 안 준 경우: 대표 이름만 반환.
+    logger.warn(
+      { expected: targets.length },
+      "SLM response missing endpoint names; returning device name only",
+    );
+    return result;
+  }
+  if (names.length !== targets.length) {
+    // 길이 불일치 시 짧은 쪽까지만 매핑한다(순서 기반이라 초과분은 신뢰할 수 없음).
+    logger.warn(
+      { expected: targets.length, got: names.length },
+      "SLM endpoint name count mismatch; mapping the overlap by order",
+    );
+  }
+
+  const count = Math.min(targets.length, names.length);
+  const endpoints: { endpointId: string; name: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    endpoints.push({ endpointId: targets[i]!.endpointId, name: names[i]!.trim() });
+  }
+  result.endpoints = endpoints;
+  return result;
 }
